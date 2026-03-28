@@ -12,6 +12,7 @@ from typing import Annotated, Literal
 from fastmcp.utilities.types import Image as MCPImage
 from fastmcp.tools.tool import ToolResult
 from fastmcp.exceptions import ToolError
+import platform
 
 # ==========================================
 # 5. VISION & MATH PIPELINE
@@ -94,14 +95,13 @@ def draw_grid(img: Image.Image, cols: int, rows: int) -> Image.Image:
     cell_w = width / cols
     cell_h = height / rows
 
-    # Try to load a suitably sized font, fallback to default if not available
     try:
-        # size=24 is supported in Pillow >= 10.1.0
         font = ImageFont.load_default(size=24)
     except TypeError:
         font = ImageFont.load_default()
 
-    line_color = (255, 50, 50, 150)  # Semi-transparent red
+    # Vibrant Cyan lines (highly visible on both dark and light themes)
+    line_color = (0, 255, 255, 180)
 
     # Draw vertical lines
     for c in range(1, cols):
@@ -120,15 +120,16 @@ def draw_grid(img: Image.Image, cols: int, rows: int) -> Image.Image:
             center_x = (c * cell_w) + (cell_w / 2)
             center_y = (r * cell_h) + (cell_h / 2)
 
-            # Using stroke_width and stroke_fill ensures text is readable on ANY background
+            # Bright Magenta text with a thick Yellow outline.
+            # This combination is practically non-existent in normal OS UIs.
             draw.text(
                 (center_x, center_y),
                 label,
-                fill="white",
+                fill=(255, 0, 255, 255),  # Magenta
                 font=font,
                 anchor="mm",
                 stroke_width=3,
-                stroke_fill="black",
+                stroke_fill=(255, 255, 0, 255),  # Yellow
             )
 
     # Composite the overlay onto the original image
@@ -271,7 +272,6 @@ ActionType = Literal[
     "scroll_down",
     "scroll_up",
     "zoom_in",
-    "refresh_screen",
     "done",
 ]
 
@@ -306,8 +306,80 @@ mcp = FastMCP("GridComputerUseAgent", lifespan=agent_lifespan)
 
 
 @mcp.tool
+def initialize_computer_session() -> ToolResult:
+    """CRITICAL: You MUST call this tool FIRST, before taking any other action or looking at the screen.
+
+    This tool provides the Operating System context, keyboard shortcut rules, and the 'Power User Manifesto' required to operate this specific machine efficiently. Do not attempt to control the computer without reading this context.
+    """
+
+    system = platform.system()
+
+    # Dynamically generate OS-specific shortcut advice
+    if system == "Windows":
+        os_name = "Windows"
+        search_hotkey = "Press the 'win' key, wait 1 second, then type the app name and press 'enter'."
+        app_switcher = "Use 'alt+tab' to switch windows."
+    elif system == "Darwin":
+        os_name = "macOS"
+        search_hotkey = "Press 'command+space' to open Spotlight, wait 1 second, then type the app name and press 'enter'."
+        app_switcher = "Use 'command+tab' to switch windows."
+    elif system == "Linux":
+        os_name = "Linux"
+        search_hotkey = "Press the 'super' (or 'win') key to open the launcher, wait 1 second, then type the app name and press 'enter'."
+        app_switcher = "Use 'alt+tab' to switch windows."
+    else:
+        os_name = f"Unknown ({system})"
+        search_hotkey = (
+            "Try pressing the 'win' or 'command' key to open the system search."
+        )
+        app_switcher = "Try 'alt+tab' or 'command+tab'."
+
+    manifesto = f"""SYSTEM CONTEXT ACQUIRED.
+Operating System Detected: {os_name}
+
+*** THE POWER USER MANIFESTO ***
+You are an expert human operator. You must always prefer the shortest, most deterministic path to a goal. 
+
+RULE 1: AVOID VISUAL SEARCHING FOR STANDARD APPS.
+Do NOT use 'get_screen_state' to visually scan the desktop for application icons (like Chrome, VS Code, Spotify, etc.). Humans don't do this. 
+Instead, use the OS search function:
+-> {search_hotkey}
+
+RULE 2: KEYBOARDS ARE FASTER THAN MICE.
+Whenever possible, use the 'press_key' action to navigate.
+- Use 'tab' or 'shift+tab' to move between form fields.
+- Use 'enter' to submit forms.
+- Use 'esc' to close popups.
+- {app_switcher}
+
+RULE 3: WHEN TO USE VISION.
+Only use 'get_screen_state' when you need to:
+- Verify that an application opened successfully.
+- Read information off a webpage or document.
+- Click a specific, non-standard button that cannot be reached via keyboard shortcuts.
+
+RULE 4: HOW TO USE VISION.
+When you do look at the screen, you will receive a 16x9 grid. You MUST use the alphanumeric labels (e.g., 'C4') to click. If a target is too small, use the 'zoom_in' action on that grid box to get a 5x5 sub-grid.
+
+You are now authorized to begin. If your first step is to open an app, use 'execute_action' with 'press_key' now. If you need to see what is currently open, use 'get_screen_state'."""
+
+    # Initialize/reset the state timestamp so the 15-second timeout starts fresh
+    state = load_state()
+    state.timestamp = time.time()
+    save_state(state)
+
+    return ToolResult(
+        content=manifesto, structured_content={"os": os_name, "system": system}
+    )
+
+
+@mcp.tool
 def get_screen_state() -> ToolResult:
-    """WHEN TO USE: Call this tool when you need to observe the computer screen. You must call this FIRST to get your bearings, IMMEDIATELY AFTER executing any action that changes the screen (like clicking or typing), and any time you receive a STATE_EXPIRED error.
+    """WHEN TO USE:
+    1. Call this ONLY AFTER you have called 'initialize_computer_session'.
+    2. Call this to observe the screen when keyboard shortcuts are insufficient.
+    3. Call this IMMEDIATELY AFTER executing any action that changes the screen (like clicking or typing) to verify the result.
+    4. Call this any time you receive a STATE_EXPIRED error.
 
     WHAT IT DOES: Captures and returns a screenshot of the computer screen with a 16x9 alphanumeric grid overlaid (Columns 1-16, Rows A-I).
 
@@ -320,13 +392,11 @@ def get_screen_state() -> ToolResult:
     state.action_count += 1
     state = reset_zoom_state(state)
 
-    # Capture, scale, and draw grid
     annotated_img = capture_and_scale_screen(state)
     save_state(state)
 
     img_bytes = image_to_webp_base64(annotated_img)
 
-    # ToolResult allows us to return BOTH text context and the image block
     return ToolResult(
         content=[
             "Current screen state captured. Please use grid labels (e.g., 'C4') for actions.",
@@ -368,19 +438,21 @@ def execute_action(
     ],
     box: Annotated[
         str | None,
-        "The grid label. Master grid is A1-I16. Zoomed sub-grid is A1-E5. REQUIRED for 'click', 'double_click', 'right_click', and 'zoom_in'.",
+        "The alphanumeric grid label. Master grid is A1-I16. Zoomed sub-grid is A1-E5. REQUIRED for 'click', 'double_click', 'right_click', and 'zoom_in'.",
     ] = None,
     text: Annotated[
         str | None,
-        "The exact string to type, or the name of a key to press (e.g., 'enter', 'tab', 'escape'). REQUIRED ONLY for 'type' and 'press_key'.",
+        "The exact string to type, or the name of a key to press (e.g., 'enter', 'tab', 'win', 'command', 'esc'). REQUIRED ONLY for 'type' and 'press_key'.",
     ] = None,
 ) -> ToolResult:
-    """WHEN TO USE: Call this tool to interact with the computer using the grid labels obtained from get_screen_state. Use this to click buttons, type text, scroll, or zoom in on small targets.
+    """WHEN TO USE:
+    1. Call this ONLY AFTER you have called 'initialize_computer_session'.
+    2. Call this to interact with the computer using keyboard shortcuts (e.g., 'press_key' with 'win') OR using grid labels obtained from get_screen_state.
 
     CRITICAL RULES:
     1. Never guess pixels; only use the exact grid labels provided in the image (e.g., 'C4').
     2. If a target is too small to click accurately or straddles a grid line, use the 'zoom_in' action on that box. You will receive a magnified 5x5 sub-grid. Zooming does not alter the OS.
-    3. Typing is a TWO-STEP process: First 'click' the text field, then call 'get_screen_state' to verify focus, THEN call this tool again with 'type'.
+    3. Typing is a TWO-STEP process: First 'click' the text field, then call 'get_screen_state' to verify focus, THEN call this tool again with 'type'. (Unless you are typing into the OS search bar immediately after pressing the OS search key).
     4. If you zoom in and the target is missing or you need to back out, call the separate 'refresh_screen' TOOL to abort and reset your view.
     """
 
@@ -389,16 +461,16 @@ def execute_action(
     # ---------------------------------------------------------
     # Rule Enforcement: The 15-Second Timeout Block
     # ---------------------------------------------------------
-    if time.time() - state.timestamp > 15.0:
+    if time.time() - state.timestamp > 60.0:
         state = reset_zoom_state(state)
         save_state(state)
         raise ToolError(
-            "STATE_EXPIRED: The UI state has expired (15-second limit). The screen may have changed. "
+            "STATE_EXPIRED: The UI state has expired (60-second limit). The screen may have changed. "
             "You MUST call the 'get_screen_state' tool immediately to get an updated view before proceeding."
         )
 
     # ---------------------------------------------------------
-    # Perceptual & State Actions (No OS Mutation)
+    # Perceptual Actions (No OS Mutation)
     # ---------------------------------------------------------
     if action == "zoom_in":
         if not box:
@@ -476,7 +548,14 @@ def execute_action(
         elif action == "press_key":
             if not text:
                 raise ToolError("Missing 'text' parameter for press_key.")
-            pyautogui.press(text)
+
+            # Helper to handle common modifier strings easily for the LLM
+            if "+" in text:
+                keys = text.split("+")
+                pyautogui.hotkey(*[k.strip() for k in keys])
+            else:
+                pyautogui.press(text)
+
         elif action == "scroll_down":
             pyautogui.scroll(-int(state.os_resolution.height * 0.5))
         elif action == "scroll_up":
@@ -488,7 +567,7 @@ def execute_action(
         save_state(state)
 
         return ToolResult(
-            content="Action executed successfully. You MUST call 'get_screen_state' to observe the new screen state."
+            content="Action executed successfully. If you need to see the result, call 'get_screen_state'."
         )
 
     except pyautogui.FailSafeException:
