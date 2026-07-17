@@ -66,7 +66,8 @@ class Decision:
 
 def classify(action: str, *, target_name: str = "", dest_name: str = "",
              target_is_password: bool = False, focus_is_password: bool = False,
-             window_title: str = "", text: str = "", combo: str = "") -> Decision:
+             window_title: str = "", text: str = "", combo: str = "",
+             focus_name: str = "") -> Decision:
     """Return the gating decision for one action.
 
     `target_is_password` = the click/element target is a password field.
@@ -80,9 +81,10 @@ def classify(action: str, *, target_name: str = "", dest_name: str = "",
     # a human must enter secrets themselves.
     if a in _KEYBOARD_ACTIONS:
         if focus_is_password or target_is_password:
+            field_desc = f" ('{focus_name}')" if focus_name else ""
             return Decision(CREDENTIAL, allow=False, require_confirm=False, hard_block=True,
-                            reason="the focused field is a password/secure field; the user "
-                                   "must enter credentials themselves")
+                            reason=f"the focused field{field_desc} is a password/secure field; "
+                                   "the user must enter credentials themselves")
         if _CREDENTIAL_TITLE.search(window_title or ""):
             return Decision(CREDENTIAL, allow=False, require_confirm=False, hard_block=True,
                             reason=f"a credential window is focused ('{window_title[:40]}'); "

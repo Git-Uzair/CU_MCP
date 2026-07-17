@@ -86,6 +86,7 @@ class Session:
     def set_monitor_frame(self, frame: cap.Frame) -> GridFrame:
         """Store a full-monitor capture as current + register its master grid."""
         self.current_frame = frame
+        self.active_monitor_id = frame.monitor_id   # _capture(None,...) & register_zoom track the observed monitor
         self._frame_cache[frame.frame_id] = frame
         while len(self._frame_cache) > 8:
             self._frame_cache.popitem(last=False)

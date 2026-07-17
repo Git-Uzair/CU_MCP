@@ -261,6 +261,7 @@ class UiaWorker:
         )
 
     def _snapshot(self, hwnd, max_elements) -> list[Element]:
+        self.last_snapshot_truncated = False   # reset first: an early/empty/failed return must not leave a stale flag
         if self._uia is None:
             raise RuntimeError(f"UIA not initialized: {self.init_error}")
         if not hwnd:
@@ -278,7 +279,6 @@ class UiaWorker:
         # Breadth-first so a cap truncates the DEEPEST leaves uniformly rather than
         # dropping whole late top-level subtrees (a right-hand panel, a late dialog).
         out: list[Element] = []
-        self.last_snapshot_truncated = False
         dq = deque([(cached, 0)])
         while dq:
             if len(out) >= max_elements:

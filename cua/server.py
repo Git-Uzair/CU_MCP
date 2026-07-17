@@ -230,8 +230,10 @@ def observe(
     gf = SESSION.set_monitor_frame(frame)
 
     worker = get_worker()
+    truncated = False
     try:
         elements = worker.snapshot()
+        truncated = worker.last_snapshot_truncated   # read only on the success path
     except Exception:
         elements = []
     SESSION.put_elements(elements)
@@ -255,7 +257,7 @@ def observe(
         n = len(txt.splitlines())
         lines.append(f"\nelements ({n} interactive, act by id):\n{txt}" if txt
                      else "\nelements: (none exposed via accessibility; use grid/marks)")
-        if worker.last_snapshot_truncated:
+        if truncated:
             lines.append("(NOTE: element list truncated at the node cap — some elements "
                          "are not listed; narrow scope, zoom, or use grid/marks.)")
     parts.append("\n".join(lines))
@@ -356,7 +358,9 @@ def act(
     count: Annotated[int, "Click count."] = 1,
     amount: Annotated[int, "Scroll amount in wheel notches (negative = down)."] = 3,
     ms: Annotated[int, "Milliseconds for action='wait'."] = 500,
-    force_synthetic: Annotated[bool, "Force pointer input even if a UIA pattern exists."] = False,
+    force_synthetic: Annotated[bool, "Reserved (Phase 3, not yet implemented): UIA-pattern "
+                               "execution does not exist yet, so all input is currently synthetic "
+                               "and this flag is a no-op."] = False,
     confirm_destructive: Annotated[bool, "Set true to approve a destructive action you intend."] = False,
 ) -> ToolResult:
     """Perform one action. Resolves the target to exact pixels, checks the frame is
@@ -421,9 +425,12 @@ def act(
 
     # 3) safety
     focus_pw = False
+    focus_name = ""
     if action in ("type_text", "key", "key_down", "key_up"):
         try:
-            focus_pw = bool(get_worker().focused_info().get("is_password"))
+            finfo = get_worker().focused_info()
+            focus_pw = bool(finfo.get("is_password"))
+            focus_name = finfo.get("name", "") or ""
         except Exception:
             focus_pw = False
     dest_name = ""
@@ -436,8 +443,8 @@ def act(
     dec = safety.classify(
         action, target_name=(element.name if element else ""), dest_name=dest_name,
         target_is_password=(element.is_password if element else False),
-        focus_is_password=focus_pw, window_title=_foreground_title(),
-        text=text or "", combo=combo or "")
+        focus_is_password=focus_pw, focus_name=focus_name, window_title=_foreground_title(),
+        text=text or "", combo=(combo or key or ""))
     if dec.hard_block:
         SESSION.log({"tool": "act", "seq": seq, "action": action, "blocked": dec.risk})
         return ToolResult(content=f"BLOCKED ({dec.risk}): {dec.reason}",
@@ -524,12 +531,16 @@ def _verify_and_result(action, method, seq, t0, note, before, fg_before, wins_be
         result.note = (note + "; " if note else "") + \
             f"action executed but verification unavailable ({type(e).__name__})"
     result.latency_ms = int((time.perf_counter() - t0) * 1000)
+    events = inp.drain_log()   # consume the backend audit log so _LOG cannot grow unbounded
     SESSION.log({"tool": "act", "seq": seq, "action": action, "method": method,
                  "target_px": target_px})
     summary = result.frame.get("summary") or "action executed"
     if result.note:
         summary = f"{summary} ({result.note})"
-    return ToolResult(content=summary, structured_content=result.to_dict())
+    sc = result.to_dict()
+    if method == "dry_run" and events:
+        sc["dry_run_events"] = [f"{tag}:{desc}" for tag, desc in events][-50:]
+    return ToolResult(content=summary, structured_content=sc)
 
 
 def _execute(action, rx, ry, target, to, text, combo, key, button, count, amount, ms) -> None:
@@ -758,17 +769,23 @@ def calibrate_submit(
     """Score the grounding exam and select the interaction tier for this client."""
     if "direct" not in _CALIB:
         raise ToolError("call calibrate_start first")
-    dscore = gr.score_direct([tuple(p) for p in direct_points], _CALIB["direct"].targets)
+    dscore = gr.score_direct(list(direct_points), _CALIB["direct"].targets)
     gtruth = _CALIB["grid"].targets
     gscore = gr.score_ids(list(grid_cells), gtruth)
     sel = gr.select_tier(dscore, None, gscore)
     tier_map = {"DIRECT": "T2", "SOM": "T1", "GRID_LADDER": "T1"}
     SESSION.tier = tier_map.get(sel["tier"], "T1")
     SESSION.saccade_confirm_below_px = sel.get("saccade_confirm_below_px", 40)
+    thresh = SESSION.saccade_confirm_below_px
+    guidance = (" Direct pointing is unreliable for this client — aim every click with "
+                "refine(...) and confirm before committing."
+                if thresh >= 10**9 else
+                f" For targets smaller than ~{thresh}px, aim with refine(...) and confirm the click.")
     return ToolResult(
         content=f"Calibrated: {sel['tier']} (tier {SESSION.tier}). {sel.get('reason','')}\n"
-                f"direct median error={dscore['median_err']:.1f}px, grid accuracy={gscore['accuracy']:.0%}.",
+                f"direct median error={dscore['median_err']:.1f}px, grid accuracy={gscore['accuracy']:.0%}.{guidance}",
         structured_content={"mode": sel["tier"], "tier": SESSION.tier,
+                            "saccade_confirm_below_px": thresh,
                             "direct": dscore, "grid": gscore})
 
 
