@@ -1,12 +1,30 @@
 [project]
 name = "cu-mcp"
-version = "0.1.0"
-description = "Add your description here"
+version = "0.2.0"
+description = "A model-agnostic computer-use MCP server: accessibility-first perception with exact clickable coordinates for any VLLM (no server-side vision model)."
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "fastmcp>=3.1.1",
     "pillow>=12.1.1",
-    "pyautogui>=0.9.54",
     "pydantic>=2.12.5",
+    "comtypes>=1.4.0 ; sys_platform == 'win32'",
+    "uiautomation>=2.0.20 ; sys_platform == 'win32'",
+    "opencv-python>=4.10",
+    "numpy>=2.0",
+    "mss>=9.0",
+    "pyperclip>=1.9",
+    "pyautogui>=0.9.54",  # POC (agent.py) only; v2 uses its own SendInput backend
 ]
+
+[project.scripts]
+cua-mcp = "cua.server:main"
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.setuptools]
+packages = ["cua"]

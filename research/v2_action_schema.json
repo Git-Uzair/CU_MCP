@@ -1,0 +1,26 @@
+{
+  "$defs": {
+    "Target": {
+      "oneOf": [
+        {"type": "object", "properties": {"kind": {"const": "point"}, "x": {"type": "integer"}, "y": {"type": "integer"}}, "required": ["kind", "x", "y"], "description": "Physical virtual-desktop pixels (signed; negative = monitor left/above primary)"},
+        {"type": "object", "properties": {"kind": {"const": "grid"}, "label": {"type": "string", "pattern": "^[A-Z]{1,2}[0-9]{1,2}$"}, "view_id": {"type": "string"}}, "required": ["kind", "label", "view_id"], "description": "Grid cell of a specific returned view; view_id binds label to the exact frame+grid it came from"},
+        {"type": "object", "properties": {"kind": {"const": "element"}, "id": {"type": "string"}}, "required": ["kind", "id"], "description": "UIA element id from observe/inspect"}
+      ]
+    },
+    "Modifiers": {"type": "array", "items": {"enum": ["ctrl", "shift", "alt", "win"]}, "default": []}
+  },
+  "oneOf": [
+    {"type": "object", "properties": {"action": {"const": "move"}, "target": {"$ref": "#/$defs/Target"}}, "required": ["action", "target"]},
+    {"type": "object", "properties": {"action": {"const": "click"}, "target": {"$ref": "#/$defs/Target"}, "button": {"enum": ["left", "middle", "right", "x1", "x2"], "default": "left"}, "count": {"enum": [1, 2, 3], "default": 1}, "modifiers": {"$ref": "#/$defs/Modifiers"}}, "required": ["action", "target"]},
+    {"type": "object", "properties": {"action": {"const": "mouse_down"}, "target": {"$ref": "#/$defs/Target"}, "button": {"enum": ["left", "middle", "right"], "default": "left"}}, "required": ["action", "target"]},
+    {"type": "object", "properties": {"action": {"const": "mouse_up"}, "target": {"$ref": "#/$defs/Target"}, "button": {"enum": ["left", "middle", "right"], "default": "left"}}, "required": ["action", "target"]},
+    {"type": "object", "properties": {"action": {"const": "drag"}, "path": {"type": "array", "items": {"$ref": "#/$defs/Target"}, "minItems": 2}, "button": {"enum": ["left", "middle", "right"], "default": "left"}, "duration_ms": {"type": "integer", "minimum": 100, "maximum": 5000, "default": 500}, "modifiers": {"$ref": "#/$defs/Modifiers"}}, "required": ["action", "path"], "description": "Cursor tweens through all path points; >=1 intermediate point auto-inserted if only endpoints given (OS drag handlers need motion samples)"},
+    {"type": "object", "properties": {"action": {"const": "scroll"}, "direction": {"enum": ["up", "down", "left", "right"]}, "amount": {"type": "number", "minimum": 0.1, "maximum": 30}, "unit": {"enum": ["notches", "pages"], "default": "notches", "description": "1 notch = 120 wheel dwData = ~3 text lines; 1 page = viewport height/width of target window"}, "at": {"$ref": "#/$defs/Target", "description": "Pointer is moved here first; scroll lands on window under this point"}}, "required": ["action", "direction", "amount", "at"]},
+    {"type": "object", "properties": {"action": {"const": "key"}, "combo": {"type": "string", "description": "e.g. 'enter', 'ctrl+shift+t', 'alt+f4'. Key names: Anthropic/xdotool-style list. Use 'plus' for literal +"}, "repeat": {"type": "integer", "minimum": 1, "maximum": 50, "default": 1}}, "required": ["action", "combo"]},
+    {"type": "object", "properties": {"action": {"const": "key_down"}, "key": {"type": "string"}}, "required": ["action", "key"], "description": "Held until key_up or session abort; server force-releases all held keys on error/timeout"},
+    {"type": "object", "properties": {"action": {"const": "key_up"}, "key": {"type": "string"}}, "required": ["action", "key"]},
+    {"type": "object", "properties": {"action": {"const": "type_text"}, "text": {"type": "string", "maxLength": 5000}, "mode": {"enum": ["auto", "per_char", "paste"], "default": "auto", "description": "auto: SendInput-unicode <=128 chars else clipboard-paste; per_char: SendInput-unicode with delay (autocomplete-safe); paste: force clipboard"}, "delay_ms": {"type": "integer", "minimum": 0, "maximum": 100, "default": 5}}, "required": ["action", "text"]},
+    {"type": "object", "properties": {"action": {"const": "wait"}, "ms": {"type": "integer", "minimum": 50, "maximum": 10000}}, "required": ["action", "ms"]},
+    {"type": "object", "properties": {"action": {"const": "done"}, "status": {"enum": ["success", "failure", "infeasible"]}, "message": {"type": "string", "maxLength": 500}}, "required": ["action", "status", "message"], "description": "Terminal. Server logs, releases held keys/buttons, clears zoom/view state, echoes status to client"}
+  ]
+}
